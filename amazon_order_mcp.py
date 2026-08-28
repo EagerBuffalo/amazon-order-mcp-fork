@@ -5,6 +5,7 @@ import os
 import re
 import json
 import time
+import uuid
 from pathlib import Path
 from typing import Optional, Any
 
@@ -263,15 +264,24 @@ _TIME_FILTER_IDS = {
 
 
 def _extract_ajax_tokens(html: str) -> tuple[str, str]:
-    """Pull the anti-CSRF token and originalRequestId Amazon embeds in the order-history page."""
-    csrf_match = re.search(r'name="anti-csrftoken-a2z"\s+content="([^"]+)"', html)
-    req_id_match = re.search(r'name="originalRequestId"\s+value="([^"]+)"', html)
-    if not csrf_match or not req_id_match:
+    """Pull the anti-CSRF token Amazon embeds in the order-history page.
+
+    Re-diagnosed 2026-08-28: Amazon moved this from a <meta name="anti-csrftoken-a2z"
+    content="..."> tag to a hidden form input, <input type="hidden"
+    name="anti-csrftoken-a2z" value="...">, and dropped originalRequestId from the
+    HTML entirely - the page's own JS now generates it client-side at request time
+    (generateNewRequestId(): a random UUID, uppercased, dashes stripped - confirmed
+    by reading the page's inline JS, not guessed). It's a request-tracing id, not a
+    security token, so a locally-generated one in the same shape round-trips fine.
+    """
+    csrf_match = re.search(r'name=["\']anti-csrftoken-a2z["\']\s+value=["\']([^"\']+)["\']', html)
+    if not csrf_match:
         raise AmazonOrdersError(
-            "Could not locate the anti-CSRF token / originalRequestId on the order history "
-            "page - Amazon likely changed the page markup again."
+            "Could not locate the anti-CSRF token on the order history page - Amazon "
+            "likely changed the page markup again."
         )
-    return csrf_match.group(1), req_id_match.group(1)
+    original_request_id = uuid.uuid4().hex.upper()
+    return csrf_match.group(1), original_request_id
 
 
 def _fetch_order_history_html(amazon_session: AmazonSession, search_keyword: str = "",
